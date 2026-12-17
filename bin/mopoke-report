@@ -1,0 +1,48 @@
+#!/usr/bin/env php
+<?php
+
+// Sends one runtime check-in to MopokeHQ, for cron (README.md):
+//
+//   vendor/bin/mopoke-report            send it; exits 1 when it could not
+//   vendor/bin/mopoke-report --dry-run  print what would be sent, send nothing
+//
+// Loads the one class it needs rather than the app's autoloader, so nothing
+// of the app runs.
+
+if (!class_exists('MopokeHQ\Runtime\Reporter', false)) {
+    require __DIR__ . '/../src/Reporter.php';
+}
+
+$usage = <<<'TXT'
+usage: mopoke-report [--dry-run]
+
+Reports this server's PHP runtime to MopokeHQ. Settings come from
+MOPOKE_TOKEN, MOPOKE_ENV and MOPOKE_PROJECT, and the optional MOPOKE_URL,
+MOPOKE_SUBPATH and MOPOKE_HOST.
+
+TXT;
+
+$args = array_slice($_SERVER['argv'], 1);
+if (in_array('--help', $args, true) || in_array('-h', $args, true)) {
+    fwrite(STDOUT, $usage);
+    exit(0);
+}
+foreach ($args as $arg) {
+    if ($arg !== '--dry-run') {
+        fwrite(STDERR, 'mopoke-report: unknown option ' . $arg . "\n\n" . $usage);
+        exit(2);
+    }
+}
+
+$reporter = \MopokeHQ\Runtime\Reporter::fromEnvironment();
+if ($args) {
+    fwrite(STDOUT, json_encode($reporter->payload(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+    exit(0);
+}
+$result = $reporter->report();
+if (!$result['ok']) {
+    fwrite(STDERR, 'MopokeHQ runtime check-in failed. ' . $result['error'] . "\n");
+    exit(1);
+}
+fwrite(STDOUT, 'Reported PHP ' . PHP_VERSION . " to MopokeHQ.\n");
+exit(0);

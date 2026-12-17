@@ -1,0 +1,32 @@
+{
+    "name": "mopokehq/runtime",
+    "description": "Reports the PHP runtime a server really runs (PHP version, extensions, OS) to MopokeHQ, so exposures there count as confirmed live, and an in-app firewall for Laravel that reports and blocks injection attacks.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["security", "vulnerability", "runtime", "mopokehq", "laravel"],
+    "homepage": "https://mopokehq.com",
+    "require": {
+        "php": ">=7.2"
+    },
+    "suggest": {
+        "ext-curl": "Sends the check-in with curl; without it PHP streams are used (allow_url_fopen must be on).",
+        "laravel/framework": "Registers the mopoke:report command and schedules it daily."
+    },
+    "autoload": {
+        "psr-4": {
+            "MopokeHQ\\Runtime\\": "src/"
+        }
+    },
+    "bin": ["bin/mopoke-report"],
+    "extra": {
+        "laravel": {
+            "providers": ["MopokeHQ\\Runtime\\Laravel\\RuntimeServiceProvider"]
+        }
+    },
+    "scripts": {
+        "test": ["php tests/run.php", "php tests/firewall-detect.php", "php tests/firewall-core.php"]
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

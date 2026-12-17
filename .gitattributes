@@ -1,0 +1,4 @@
+# Composer installs from GitHub tags leave the tests out, like the
+# packages.mopokehq.com zip.
+/tests export-ignore
+/.gitattributes export-ignore

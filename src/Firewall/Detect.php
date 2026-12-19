@@ -186,10 +186,18 @@ class Detect
     /** sqlInjection: input occurs in the query and is not wholly inside one token where it does. */
     public static function sqlInjection($query, $input, $dialect = 'postgres')
     {
-        if (!is_string($query) || !self::usable($input) || preg_match('/^[\p{L}\p{N}_.@]+$/u', $input)) {
+        // Whitespace at the ends of the input is not a token and can't change
+        // the query, so only the trimmed core is judged: a rich-text node of
+        // ", " or " (" must not match the query's own "$1, " or "WHERE (".
+        // The set is what sqlTokens skips (ctype_space).
+        if (!is_string($query) || !is_string($input)) {
             return false;
         }
-        $found = self::occurrences($query, $input);
+        $core = trim($input, " \t\n\r\v\f");
+        if (!self::usable($core) || preg_match('/^[\p{L}\p{N}_.@]+$/u', $core)) {
+            return false;
+        }
+        $found = self::occurrences($query, $core);
         if (!$found) {
             return false;
         }

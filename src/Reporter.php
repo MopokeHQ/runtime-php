@@ -14,7 +14,7 @@ namespace MopokeHQ\Runtime;
  */
 final class Reporter
 {
-    const VERSION = '0.1.1';
+    const VERSION = '0.1.2';
 
     /** Seconds to wait for MopokeHQ, connecting and in total. */
     const DEFAULT_TIMEOUT = 5;

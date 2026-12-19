@@ -9,7 +9,6 @@ No dependencies. PHP 7.2 or later. It never throws into your app: every failure 
 ## Install
 
 ```sh
-composer config repositories.mopokehq composer https://packages.mopokehq.com/composer
 composer require mopokehq/runtime
 ```
 

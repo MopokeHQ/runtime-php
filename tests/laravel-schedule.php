@@ -19,6 +19,8 @@ spl_autoload_register(function ($class) {
         }
     }
 }, true, true);
+// With --reverb-fails URL, this is the child the Reverb exit case starts.
+$reverbFails = ($argv[2] ?? '') === '--reverb-fails';
 
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Schedule;
@@ -31,11 +33,26 @@ foreach (['', '/bootstrap/cache', '/storage/framework/cache', '/storage/logs', '
     @mkdir($base . $d, 0777, true);
 }
 foreach ([
-    'APP_KEY' => 'base64:' . base64_encode(random_bytes(32)), 'APP_ENV' => 'testing',
+    'APP_KEY' => 'base64:' . base64_encode(random_bytes(32)), 'APP_ENV' => $reverbFails ? 'local' : 'testing', // artisan's command events skip tests
     'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => ':memory:', 'CACHE_STORE' => 'array', 'LOG_CHANNEL' => 'null',
 ] as $k => $v) {
     putenv("$k=$v");
     $_ENV[$k] = $_SERVER[$k] = $v;
+}
+
+if ($reverbFails) {
+    // artisan reverb:start with an option it doesn't know, as a pod with a
+    // bad command line runs it: it fails before its server starts.
+    $app = Application::configure(basePath: $base)
+        ->withProviders([MopokeHQ\Runtime\Laravel\RuntimeServiceProvider::class, Laravel\Reverb\ReverbServiceProvider::class])
+        ->withExceptions(function ($e) {})
+        ->create();
+    $kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+    $kernel->bootstrap();
+    config(['mopoke.url' => $argv[3], 'mopoke.token' => 'mpk_good', 'mopoke.environment' => 'production',
+        'mopoke.project' => 'agency/shop', 'mopoke.host' => 'reverb-5d8e']);
+    $kernel->handle(new Symfony\Component\Console\Input\ArgvInput(['artisan', 'reverb:start', '--no-such-option']), new NullOutput());
+    exit(0);
 }
 
 // A stand-in for MopokeHQ, so nothing here can reach the real one.
@@ -147,6 +164,29 @@ if ($react) {
     ok($held < 4, sprintf('MopokeHQ hanging holds Reverb\'s loop %.1fs, not the 5s default', $held));
     config(['mopoke.url' => $url]);
     fclose($hang);
+
+    if (class_exists('Laravel\Reverb\ReverbServiceProvider')) {
+        // React runs a loop that never ran as PHP exits, timers and all.
+        file_put_contents($record, '');
+        $child = proc_open(
+            [PHP_BINARY, __FILE__, $argv[1], '--reverb-fails', 'http://127.0.0.1:' . $port],
+            [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $childPipes
+        );
+        $started = microtime(true);
+        while (($status = proc_get_status($child))['running'] && microtime(true) - $started < 15) {
+            usleep(50000);
+        }
+        if ($status['running']) {
+            proc_terminate($child, 9);
+        }
+        proc_close($child);
+        $seen = json_decode((string) file_get_contents($record), true);
+        ok(is_array($seen) && $seen['body']['host_label'] === 'reverb-5d8e', 'a real reverb:start reports as it starts');
+        ok(!$status['running'], sprintf('and, failing before its server starts, still exits (%.1fs)', microtime(true) - $started));
+    } else {
+        echo "skip a real reverb:start (no laravel/reverb in that vendor tree)\n";
+    }
 } else {
     echo "skip Reverb's loop (no react/event-loop in that vendor tree)\n";
 }

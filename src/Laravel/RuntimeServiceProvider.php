@@ -89,6 +89,11 @@ class RuntimeServiceProvider extends ServiceProvider
      * run (React's global loop, which Reverb runs). The report blocks the
      * loop while it waits, so it waits no longer than
      * REVERB_REPORT_TIMEOUT.
+     *
+     * The timer goes as the command finishes. React runs a loop that never
+     * ran as PHP exits, so a reverb:start that fails before its server
+     * starts (a bad option, a port in use) would otherwise wait on this
+     * timer for ever, a pod that looks up and serves nothing.
      */
     private function reportFromReverbLoop(callable $report)
     {
@@ -98,11 +103,17 @@ class RuntimeServiceProvider extends ServiceProvider
         $timeout = (int) $this->app['config']->get('mopoke.timeout', Reporter::DEFAULT_TIMEOUT);
         $timeout = min(self::REVERB_REPORT_TIMEOUT, $timeout > 0 ? $timeout : Reporter::DEFAULT_TIMEOUT);
         try {
-            \React\EventLoop\Loop::get()->addPeriodicTimer(self::REVERB_REPORT_EVERY, function () use ($report, $timeout) {
+            $loop = \React\EventLoop\Loop::get();
+            $timer = $loop->addPeriodicTimer(self::REVERB_REPORT_EVERY, function () use ($report, $timeout) {
                 try {
                     $report(['timeout' => $timeout]);
                 } catch (\Throwable $e) {
                     // a throw here would stop the websocket server
+                }
+            });
+            $this->app['events']->listen('Illuminate\Console\Events\CommandFinished', function ($event) use ($loop, $timer) {
+                if ($event->command === 'reverb:start') {
+                    $loop->cancelTimer($timer);
                 }
             });
         } catch (\Throwable $e) {

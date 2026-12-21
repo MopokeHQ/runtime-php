@@ -6,10 +6,12 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 use MopokeHQ\Runtime\Firewall\Blocked;
 use MopokeHQ\Runtime\Firewall\Firewall;
+use MopokeHQ\Runtime\Reporter;
 
 /**
  * Registers mopoke:report and schedules it once a day, at a time spread by
- * host so a fleet does not report in the same minute. Laravel finds this
+ * host so a fleet does not report in the same minute, and once more when a
+ * long-running scheduler (schedule:work) starts. Laravel finds this
  * provider through package discovery.
  */
 class RuntimeServiceProvider extends ServiceProvider
@@ -28,13 +30,31 @@ class RuntimeServiceProvider extends ServiceProvider
         $this->commands([ReportCommand::class]);
         $this->publishes([__DIR__ . '/../../config/mopoke.php' => $this->app->configPath('mopoke.php')], 'mopoke-config');
 
-        $schedule = function ($schedule) {
+        $scheduled = function () {
             $config = $this->app['config'];
-            if (!filter_var($config->get('mopoke.schedule', true), FILTER_VALIDATE_BOOLEAN) || !$config->get('mopoke.token')) {
+            return filter_var($config->get('mopoke.schedule', true), FILTER_VALIDATE_BOOLEAN) && $config->get('mopoke.token');
+        };
+        $schedule = function ($schedule) use ($scheduled) {
+            if (!$scheduled()) {
                 return;
             }
-            $schedule->command('mopoke:report')->dailyAt(ReportCommand::dailyTime((string) $config->get('mopoke.host')));
+            $schedule->command('mopoke:report')->dailyAt(ReportCommand::dailyTime((string) $this->app['config']->get('mopoke.host')));
         };
+        // A container a deploy starts has a new hostname, so it is a new
+        // server to MopokeHQ, which keeps counting what the one it replaced
+        // reported until the new one reports. Reporting as the scheduler
+        // starts does that within the minute, not at the daily time, which
+        // a day of several deploys may never reach.
+        $this->app['events']->listen('Illuminate\Console\Events\CommandStarting', function ($event) use ($scheduled) {
+            if ($event->command !== 'schedule:work' || !$scheduled()) {
+                return;
+            }
+            try {
+                Reporter::fromEnvironment((array) $this->app['config']->get('mopoke', []))->report();
+            } catch (\Throwable $e) {
+                // reporting never stops the scheduler
+            }
+        });
         // The scheduler may be resolved before or after this provider boots.
         $this->app->afterResolving(Schedule::class, $schedule);
         if ($this->app->resolved(Schedule::class)) {

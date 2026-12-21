@@ -1,0 +1,103 @@
+<?php
+
+// The scheduled check-ins inside a real Laravel console app, with no app of
+// its own:
+//   php tests/laravel-schedule.php /path/to/a/laravel/app/vendor/autoload.php
+// It only reads that vendor tree. Skips when no path is given.
+
+if (!isset($argv[1]) || !is_file($argv[1])) {
+    echo "skip (give a Laravel vendor/autoload.php)\n";
+    exit(0);
+}
+require $argv[1];
+// Prepended, so this checkout wins over a copy of the runtime in that vendor tree.
+spl_autoload_register(function ($class) {
+    if (strpos($class, 'MopokeHQ\\Runtime\\') === 0) {
+        $file = __DIR__ . '/../src/' . str_replace('\\', '/', substr($class, strlen('MopokeHQ\\Runtime\\'))) . '.php';
+        if (is_file($file)) {
+            require $file;
+        }
+    }
+}, true, true);
+
+use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Application;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
+
+$base = sys_get_temp_dir() . '/mopoke-schedule-laravel-' . getmypid();
+foreach (['', '/bootstrap/cache', '/storage/framework/cache', '/storage/logs', '/config'] as $d) {
+    @mkdir($base . $d, 0777, true);
+}
+foreach ([
+    'APP_KEY' => 'base64:' . base64_encode(random_bytes(32)), 'APP_ENV' => 'testing',
+    'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => ':memory:', 'CACHE_STORE' => 'array', 'LOG_CHANNEL' => 'null',
+] as $k => $v) {
+    putenv("$k=$v");
+    $_ENV[$k] = $_SERVER[$k] = $v;
+}
+
+// A stand-in for MopokeHQ, so nothing here can reach the real one.
+$record = tempnam(sys_get_temp_dir(), 'mopoke');
+$port = 20000 + mt_rand(0, 20000);
+$server = proc_open(
+    [PHP_BINARY, '-S', '127.0.0.1:' . $port, __DIR__ . '/server.php'],
+    [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+    $pipes,
+    null,
+    ['MOPOKE_TEST_RECORD' => $record]
+);
+for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
+    usleep(100000);
+}
+
+$app = Application::configure(basePath: $base)
+    ->withProviders([MopokeHQ\Runtime\Laravel\RuntimeServiceProvider::class])
+    ->withExceptions(function ($e) {})
+    ->create();
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+config(['mopoke.url' => 'http://127.0.0.1:' . $port, 'mopoke.token' => 'mpk_good', 'mopoke.environment' => 'production',
+    'mopoke.project' => 'agency/shop', 'mopoke.host' => 'scheduler-7f9c']);
+
+$fail = 0;
+function ok($cond, $what)
+{
+    global $fail;
+    echo ($cond ? 'ok   ' : 'FAIL ') . $what . PHP_EOL;
+    if (!$cond) {
+        $fail++;
+    }
+}
+// starting dispatches what artisan does as a command starts, and returns
+// the check-in the stand-in got, if any.
+function starting($app, $record, $command)
+{
+    file_put_contents($record, '');
+    $app['events']->dispatch(new CommandStarting($command, new ArrayInput([]), new NullOutput()));
+    return json_decode((string) file_get_contents($record), true);
+}
+
+$daily = array_values(array_filter($app->make(Schedule::class)->events(), function ($e) {
+    return strpos((string) $e->command, 'mopoke:report') !== false;
+}));
+ok(count($daily) === 1 && preg_match('/^\d+ [2-5] \* \* \*$/', $daily[0]->expression), 'mopoke:report is scheduled daily: ' . ($daily[0]->expression ?? 'none'));
+
+$seen = starting($app, $record, 'schedule:work');
+ok(is_array($seen) && $seen['path'] === '/api/v1/ingest/runtime' && $seen['body']['host_label'] === 'scheduler-7f9c'
+    && $seen['body']['runtime']['php'] === PHP_VERSION, 'schedule:work starting reports: ' . json_encode($seen['body']['host_label'] ?? null));
+ok(starting($app, $record, 'schedule:run') === null, 'schedule:run (each minute) does not');
+ok(starting($app, $record, 'queue:work') === null, 'nor does any other command');
+config(['mopoke.schedule' => false]);
+ok(starting($app, $record, 'schedule:work') === null, 'MOPOKE_SCHEDULE=false turns it off');
+config(['mopoke.schedule' => true, 'mopoke.token' => '']);
+ok(starting($app, $record, 'schedule:work') === null, 'and so does no token');
+config(['mopoke.token' => 'mpk_good', 'mopoke.url' => 'http://127.0.0.1:1', 'mopoke.timeout' => 1]);
+$started = microtime(true);
+starting($app, $record, 'schedule:work');
+ok(microtime(true) - $started < 7, 'MopokeHQ not answering does not stop the scheduler');
+
+proc_terminate($server);
+proc_close($server);
+unlink($record);
+exit($fail ? 1 : 0);

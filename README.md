@@ -27,7 +27,7 @@ Set these in the server's environment:
 
 ## Laravel
 
-Package discovery registers everything. `mopoke:report` runs once a day from the scheduler (between 02:00 and 06:00, a fixed minute per host), as long as `MOPOKE_TOKEN` is set.
+Package discovery registers everything. `mopoke:report` runs once a day from the scheduler (between 02:00 and 06:00, a fixed minute per host), as long as `MOPOKE_TOKEN` is set. A long-running scheduler (`php artisan schedule:work`) also reports as it starts, so a container a deploy just started says what it runs within the minute.
 
 ```sh
 php artisan mopoke:report            # report now

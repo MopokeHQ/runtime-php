@@ -21,7 +21,9 @@ return [
     // A label for this server. Defaults to the hostname.
     'host' => env('MOPOKE_HOST'),
 
-    // Report once a day from the scheduler. Off: run mopoke:report yourself.
+    // Report once a day from the scheduler, as schedule:work starts, and
+    // from a Reverb server as it starts and hourly. Off: run mopoke:report
+    // yourself.
     'schedule' => env('MOPOKE_SCHEDULE', true),
 
     // The in-app firewall: off unless set. "on" follows MopokeHQ's settings

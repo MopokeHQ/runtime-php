@@ -11,11 +11,26 @@ use MopokeHQ\Runtime\Reporter;
 /**
  * Registers mopoke:report and schedules it once a day, at a time spread by
  * host so a fleet does not report in the same minute, and once more when a
- * long-running scheduler (schedule:work) starts. Laravel finds this
+ * long-running scheduler (schedule:work) starts. A Reverb server
+ * (reverb:start) reports as it starts and hourly after. Laravel finds this
  * provider through package discovery.
  */
 class RuntimeServiceProvider extends ServiceProvider
 {
+    /** Long-running commands that report as they start. */
+    const REPORT_ON_START = ['schedule:work', 'reverb:start'];
+
+    /**
+     * How often a Reverb server reports again, in seconds. A pod that
+     * outlives a deploy has its earlier report set aside once a new server
+     * confirms the deploy, and any report goes stale after a week, so a
+     * Reverb pod stuck on an old image must keep saying so.
+     */
+    const REVERB_REPORT_EVERY = 3600;
+
+    /** The longest Reverb's event loop waits on MopokeHQ, in seconds. */
+    const REVERB_REPORT_TIMEOUT = 2;
+
     public function register()
     {
         $this->mergeConfigFrom(__DIR__ . '/../../config/mopoke.php', 'mopoke');
@@ -40,25 +55,58 @@ class RuntimeServiceProvider extends ServiceProvider
             }
             $schedule->command('mopoke:report')->dailyAt(ReportCommand::dailyTime((string) $this->app['config']->get('mopoke.host')));
         };
+        $report = function (array $overrides = []) {
+            Reporter::fromEnvironment($overrides + (array) $this->app['config']->get('mopoke', []))->report();
+        };
         // A container a deploy starts has a new hostname, so it is a new
         // server to MopokeHQ, which keeps counting what the one it replaced
         // reported until the new one reports. Reporting as the scheduler
         // starts does that within the minute, not at the daily time, which
-        // a day of several deploys may never reach.
-        $this->app['events']->listen('Illuminate\Console\Events\CommandStarting', function ($event) use ($scheduled) {
-            if ($event->command !== 'schedule:work' || !$scheduled()) {
+        // a day of several deploys may never reach. Reverb runs no scheduler,
+        // so it reports as it starts and then from its own event loop.
+        $this->app['events']->listen('Illuminate\Console\Events\CommandStarting', function ($event) use ($scheduled, $report) {
+            if (!in_array($event->command, self::REPORT_ON_START, true) || !$scheduled()) {
                 return;
             }
             try {
-                Reporter::fromEnvironment((array) $this->app['config']->get('mopoke', []))->report();
+                $report();
             } catch (\Throwable $e) {
-                // reporting never stops the scheduler
+                // reporting never stops the command
+            }
+            if ($event->command === 'reverb:start') {
+                $this->reportFromReverbLoop($report);
             }
         });
         // The scheduler may be resolved before or after this provider boots.
         $this->app->afterResolving(Schedule::class, $schedule);
         if ($this->app->resolved(Schedule::class)) {
             $schedule($this->app->make(Schedule::class));
+        }
+    }
+
+    /**
+     * Reports again on a timer in the event loop reverb:start is about to
+     * run (React's global loop, which Reverb runs). The report blocks the
+     * loop while it waits, so it waits no longer than
+     * REVERB_REPORT_TIMEOUT.
+     */
+    private function reportFromReverbLoop(callable $report)
+    {
+        if (!class_exists('React\EventLoop\Loop')) {
+            return;
+        }
+        $timeout = (int) $this->app['config']->get('mopoke.timeout', Reporter::DEFAULT_TIMEOUT);
+        $timeout = min(self::REVERB_REPORT_TIMEOUT, $timeout > 0 ? $timeout : Reporter::DEFAULT_TIMEOUT);
+        try {
+            \React\EventLoop\Loop::get()->addPeriodicTimer(self::REVERB_REPORT_EVERY, function () use ($report, $timeout) {
+                try {
+                    $report(['timeout' => $timeout]);
+                } catch (\Throwable $e) {
+                    // a throw here would stop the websocket server
+                }
+            });
+        } catch (\Throwable $e) {
+            // Reverb runs without it
         }
     }
 

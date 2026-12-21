@@ -27,7 +27,7 @@ Set these in the server's environment:
 
 ## Laravel
 
-Package discovery registers everything. `mopoke:report` runs once a day from the scheduler (between 02:00 and 06:00, a fixed minute per host), as long as `MOPOKE_TOKEN` is set. A long-running scheduler (`php artisan schedule:work`) also reports as it starts, so a container a deploy just started says what it runs within the minute.
+Package discovery registers everything. `mopoke:report` runs once a day from the scheduler (between 02:00 and 06:00, a fixed minute per host), as long as `MOPOKE_TOKEN` is set. A long-running scheduler (`php artisan schedule:work`) also reports as it starts, so a container a deploy just started says what it runs within the minute. A Reverb server (`php artisan reverb:start`) runs no scheduler: it reports as it starts and then hourly from its own event loop, so a Reverb container a deploy left on an old image still shows up. That report waits on MopokeHQ for at most 2 seconds, since every websocket on the server waits with it.
 
 ```sh
 php artisan mopoke:report            # report now

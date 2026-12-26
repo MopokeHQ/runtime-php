@@ -9,7 +9,7 @@ namespace MopokeHQ\Runtime\Firewall;
  */
 class Client
 {
-    const VERSION = '0.1.5';
+    const VERSION = '0.1.6';
 
     private $url;
     private $token;

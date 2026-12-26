@@ -197,6 +197,15 @@ class Detect
         if (!self::usable($core) || preg_match('/^[\p{L}\p{N}_.@]+$/u', $core)) {
             return false;
         }
+        // Nor can input with no letter or digit do harm unless it closes a
+        // string, ends the statement, starts a comment, selects * or compares
+        // two empty strings. Rich text is full of the rest (a node of `, "`
+        // before a bold word), and a query's own `"a", "b"` or `= ?` matches
+        // it. So: brackets, commas and name quotes, or brackets, commas and
+        // operators, never quotes and operators together.
+        if (preg_match('/^(?:(?:\(\*\)|[\s,.:?()[\]{}"`])+|(?:(?!--)[\s,.:?()[\]{}<>=!|&+%^~-])+)$/D', $core)) {
+            return false;
+        }
         $found = self::occurrences($query, $core);
         if (!$found) {
             return false;
